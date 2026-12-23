@@ -33,7 +33,7 @@ let online=false;
 let host='';
 let synced=false;
 let menuOpen=false;
-let muted=false;
+let muted=true;
 let touch={x:0,y:0};
 let stickPointer=null;
 let firePointer=null;
@@ -215,7 +215,10 @@ function toggleMenu(open) {
   if(phase!=='battle') return;
   menuOpen=open;
   clearInput();
-  if(hasControl()&&state.phase==='playing') state.paused=open;
+  if(hasControl()&&state.phase==='playing') {
+    state.paused=open;
+    transport?.send('state',{id,state});
+  }
   transport?.send('input',{id,...neutral});
   updateHud();
 }
@@ -385,8 +388,8 @@ $('result-leave').addEventListener('click',leaveBattle);
 $('replay').addEventListener('click',replay);
 $('sound').addEventListener('click',()=>{
   muted=!muted;
-  $('sound').setAttribute('aria-pressed',String(muted));
-  $('sound').textContent=muted?'Звук выкл.':'Звук';
+  $('sound').setAttribute('aria-pressed',String(!muted));
+  $('sound').textContent=muted?'Включить звук':'Выключить звук';
   setSound(!muted);playMusic(musicPlaying);
 });
 $('copy').addEventListener('click',async ()=>{

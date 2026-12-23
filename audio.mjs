@@ -1,9 +1,9 @@
 const music=new Audio('./audio/battle.mp3');
 music.loop=true;
-music.volume=.28;
+music.volume=.18;
 const hit=new Audio('./audio/hit.mp3');
 hit.volume=.45;
-let enabled=true;
+let enabled=false;
 let context;
 
 function tone(from,to,length,volume,start,kind='triangle') {
