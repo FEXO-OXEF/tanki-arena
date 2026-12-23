@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#111714">
+  <title>Танки — Боевая арена</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <main>
+    <header>
+      <a class="brand" href="./"><span>Т</span> ТАНКИ</a>
+      <div class="header-right">
+        <span id="connection"><i></i> ТРЕНИРОВОЧНАЯ АРЕНА</span>
+        <button id="sound" class="quiet" type="button" aria-pressed="false">Звук</button>
+      </div>
+    </header>
+    <section class="layout" aria-label="Боевая арена">
+      <div class="field">
+        <div class="hud">
+          <div class="score"><small>СЧЁТ</small><b id="score">00 : 00</b></div>
+          <div class="clock"><small>ДО УСИЛЕНИЙ</small><b id="clock">01:00</b></div>
+          <button id="menu" class="quiet" type="button" disabled>Ⅱ <span>Меню</span></button>
+        </div>
+        <div class="viewport">
+          <canvas id="arena" aria-label="Карта с танками"></canvas>
+          <div id="lobby" class="overlay">
+            <section class="card">
+              <p class="eyebrow"><i></i> БОЕВАЯ АРЕНА</p>
+              <h1>ТАНКИ<span>.</span></h1>
+              <form id="lobby-form" autocomplete="off">
+                <label for="nickname">Позывной</label>
+                <input id="nickname" maxlength="20" placeholder="Например, Искра">
+                <label for="mode">Режим комнаты</label>
+                <select id="mode"><option value="coop">Кооп · команда против ботов</option><option value="versus">Дуэль · каждый за себя</option></select>
+                <button class="primary" id="create" type="button">Создать комнату <span>↗</span></button>
+                <div class="join"><input id="room-code" aria-label="Код комнаты" maxlength="16" spellcheck="false" placeholder="Код комнаты"><button class="quiet" id="join" type="submit">Войти</button></div>
+                <button class="text-btn" id="practice" type="button">Играть одному</button>
+                <p id="lobby-error" class="error" role="status" hidden></p>
+              </form>
+            </section>
+          </div>
+          <div id="pause" class="overlay" hidden>
+            <section class="card dialog">
+              <p class="eyebrow"><i></i> МЕНЮ</p>
+              <h2 id="pause-title">Пауза</h2>
+              <p id="pause-note"></p>
+              <button id="resume" class="primary" type="button">Продолжить</button>
+              <button id="leave" class="quiet" type="button">Выйти из боя</button>
+            </section>
+          </div>
+          <div id="result" class="overlay" hidden>
+            <section class="card dialog">
+              <p class="eyebrow"><i></i> БОЙ ОКОНЧЕН</p>
+              <h2 id="result-title"></h2>
+              <p id="result-note"></p>
+              <button id="replay" class="primary" type="button">Новый бой</button>
+              <button id="result-leave" class="quiet" type="button">Выйти</button>
+            </section>
+          </div>
+          <div id="waiting" class="banner" hidden>Ожидание второго игрока</div>
+          <div id="controls" hidden>
+            <div id="stick" role="group" aria-label="Джойстик"><div id="knob"></div></div>
+            <button id="fire" type="button"><span>⊙</span> ОГОНЬ</button>
+          </div>
+          <p id="boost" class="banner bottom" hidden></p>
+        </div>
+        <footer><span>◆ СКОРОСТЬ</span><span>◈ СКОРОСТРЕЛЬНОСТЬ</span><span class="desktop">WASD / ↑↓←→ · ПРОБЕЛ</span></footer>
+      </div>
+      <aside class="sidebar">
+        <section class="panel roster">
+          <div class="panel-head"><h2>Игроки</h2><span id="count">0</span></div>
+          <ul id="players"><li class="muted">Комната ещё не открыта</li></ul>
+          <div id="invite" hidden><label for="share-code">Код комнаты</label><div class="join"><input id="share-code" readonly><button id="copy" class="quiet" type="button">Копировать</button></div><p id="copy-status" role="status" hidden></p></div>
+        </section>
+        <details class="panel chat" open>
+          <summary class="panel-head"><h2>Чат комнаты</h2><span id="unread" hidden></span></summary>
+          <div id="messages" role="log"><p class="muted">Сообщения появятся здесь.</p></div>
+          <form id="chat-form" class="join"><input id="chat-input" aria-label="Сообщение" maxlength="160" placeholder="Сообщение" disabled><button id="send" class="quiet" type="submit" disabled aria-label="Отправить">↗</button></form>
+        </details>
+      </aside>
+    </section>
+  </main>
+  <script src="./vendor/supabase.js"></script>
+  <script type="module" src="./app.mjs"></script>
+</body>
+</html>
