@@ -1,12 +1,23 @@
 import {supabaseUrl,supabasePublishableKey} from './config.mjs';
-import {battleSettings} from './arena.mjs?v=2';
-import {containsProfanity} from './moderation.mjs?v=2';
+import {battleSettings} from './arena.mjs?v=3';
+import {containsProfanity} from './moderation.mjs?v=3';
+
+export function parseRoomId(value) {
+  let input=String(value??'').trim();
+  if(/^https?:\/\//i.test(input)) {
+    try {input=new URL(input).searchParams.get('room')??'';}
+    catch {return '';}
+  }
+  const code=input.replace(/[\s-]/g,'').toUpperCase();
+  return /^[0-9A-F]{16}$/.test(code)?code:'';
+}
 
 export function newRoomCode() {
   return Array.from(crypto.getRandomValues(new Uint8Array(8)),n=>n.toString(16).padStart(2,'0')).join('').toUpperCase();
 }
 
 export async function connectRoom(code,player,creating,callbacks) {
+  if(!code||parseRoomId(code)!==code) throw new Error('Введи ID комнаты из 16 символов или ссылку приглашения.');
   if (!globalThis.supabase) throw new Error('Библиотека Supabase недоступна.');
   const api=globalThis.supabase.createClient(supabaseUrl,supabasePublishableKey,{
     auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false}
@@ -17,12 +28,14 @@ export async function connectRoom(code,player,creating,callbacks) {
   let ready=false;
   let closed=false;
   let retryTimer;
+  let emptyTimer;
   let roster=[];
   let rejectConnection;
   const close=async()=>{
     if(closed) return;
     closed=true;
     clearTimeout(retryTimer);
+    clearTimeout(emptyTimer);
     try {await api.removeChannel(channel);}
     finally {api.realtime.disconnect();}
   };
@@ -54,7 +67,7 @@ export async function connectRoom(code,player,creating,callbacks) {
     channel.on('presence',{event:'sync'},()=>{
       if (ready||closed||!roster.some(member=>member.id===player.id)) return;
       if(!creating&&!roster.some(member=>member.id!==player.id)) {
-        reject(new Error('Комната закрыта или код введён неверно.'));
+        emptyTimer??=setTimeout(()=>reject(new Error('Комната по этому ID не найдена. Проверь ID и попроси друга оставить игру открытой.')),3200);
         return;
       }
       if(!roster.slice(0,8).some(member=>member.id===player.id)) {
@@ -63,6 +76,7 @@ export async function connectRoom(code,player,creating,callbacks) {
       }
       ready=true;
       clearTimeout(retryTimer);
+      clearTimeout(emptyTimer);
       callbacks.roster(roster.slice(0,8));
       resolve(transport);
     });

@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#111714">
   <title>Танки — Боевая арена</title>
   <link rel="icon" href="data:,">
-  <link rel="stylesheet" href="./style.css?v=2">
+  <link rel="stylesheet" href="./style.css?v=3">
 </head>
 <body>
   <main>
@@ -20,44 +20,52 @@
     <section class="layout" aria-label="Боевая арена">
       <div class="field">
         <div id="invite" class="invite-bar" hidden>
-          <label for="share-code">Код комнаты</label>
+          <label for="share-code">ID комнаты</label>
           <input id="share-code" readonly spellcheck="false">
           <button id="copy" class="quiet" type="button">Скопировать ссылку</button>
           <p id="copy-status" role="status" hidden></p>
         </div>
         <div class="hud">
           <div class="score"><small>СЧЁТ</small><b id="score">00 : 00</b></div>
-          <div class="clock"><small>ДО УСИЛЕНИЙ</small><b id="clock">01:00</b></div>
+          <div class="clock"><small>ДО УСИЛЕНИЙ</small><b id="clock">00:30</b></div>
           <div class="hud-actions">
             <button id="open-chat" class="quiet" type="button" aria-controls="chat" aria-haspopup="dialog" hidden>Чат <span id="unread" hidden></span></button>
             <button id="menu" class="quiet" type="button" disabled>Ⅱ <span>Меню</span></button>
           </div>
         </div>
         <div class="viewport">
-          <canvas id="arena" aria-label="Карта с танками"></canvas>
+          <canvas id="arena" tabindex="0" aria-label="Карта с танками. Управление клавишами WASD или стрелками, огонь — пробел."></canvas>
           <div id="lobby" class="overlay">
             <section class="card">
               <p class="eyebrow"><i></i> БОЕВАЯ АРЕНА</p>
               <h1>ТАНКИ<span>.</span></h1>
               <form id="lobby-form" autocomplete="off">
                 <label for="nickname">Позывной</label>
-                <input id="nickname" maxlength="20" placeholder="Например, Искра">
-                <label for="mode">Режим комнаты</label>
-                <select id="mode"><option value="coop">Кооп · команда против ботов</option><option value="versus">Дуэль · каждый за себя</option></select>
-                <fieldset class="bot-settings">
-                  <legend>Для одиночной игры и коопа</legend>
-                  <div class="bot-options">
-                    <div><label for="difficulty">Сложность</label>
-                      <select id="difficulty"><option value="easy">Легко</option><option value="normal" selected>Нормально</option><option value="hard">Сложно</option></select>
+                <input id="nickname" maxlength="20" enterkeyhint="next" placeholder="Например, Искра">
+                <div id="create-panel">
+                  <label for="mode">Режим комнаты</label>
+                  <select id="mode"><option value="coop">Кооп · команда против ботов</option><option value="versus">Дуэль · каждый за себя</option></select>
+                  <fieldset class="bot-settings">
+                    <legend>Для одиночной игры и коопа</legend>
+                    <div class="bot-options">
+                      <div><label for="difficulty">Сложность</label>
+                        <select id="difficulty"><option value="easy">Легко</option><option value="normal" selected>Нормально</option><option value="hard">Сложно</option></select>
+                      </div>
+                      <div><label for="enemies">Врагов</label>
+                        <select id="enemies"><option>1</option><option>2</option><option selected>3</option><option>4</option><option>5</option><option>6</option></select>
+                      </div>
                     </div>
-                    <div><label for="enemies">Врагов</label>
-                      <select id="enemies"><option>1</option><option>2</option><option selected>3</option><option>4</option><option>5</option><option>6</option></select>
-                    </div>
-                  </div>
-                </fieldset>
-                <button class="primary" id="create" type="button">Создать комнату <span>↗</span></button>
-                <div class="join"><input id="room-code" aria-label="Код комнаты" maxlength="16" spellcheck="false" placeholder="Код комнаты"><button class="quiet" id="join" type="submit">Войти</button></div>
-                <button class="text-btn" id="practice" type="button">Играть одному</button>
+                  </fieldset>
+                  <button class="primary" id="create" type="button">Создать комнату <span>↗</span></button>
+                  <button class="quiet full" id="show-join" type="button">Войти по ID</button>
+                  <button class="text-btn" id="practice" type="button">Играть одному</button>
+                </div>
+                <div id="join-panel" hidden>
+                  <label for="room-code">ID или ссылка приглашения</label>
+                  <input id="room-code" maxlength="512" spellcheck="false" autocapitalize="off" autocorrect="off" enterkeyhint="go" placeholder="ID из верхней строки комнаты">
+                  <button class="primary full" id="join" type="submit" disabled>Присоединиться</button>
+                  <button class="text-btn" id="back-lobby" type="button">Назад</button>
+                </div>
                 <p id="lobby-error" class="error" role="status" hidden></p>
               </form>
             </section>

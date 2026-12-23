@@ -1,8 +1,9 @@
-import {advance,battleSettings,botLevels,goal,newBattle,syncPlayers} from './arena.mjs?v=2';
-import {renderer} from './view.mjs?v=2';
-import {connectRoom,newRoomCode} from './room.mjs?v=2';
+import {advance,battleSettings,botLevels,goal,newBattle,syncPlayers} from './arena.mjs?v=3';
+import {renderer} from './view.mjs?v=3';
+import {connectRoom,newRoomCode,parseRoomId} from './room.mjs?v=3';
 import {effect,playMusic,setSound,unlockSound} from './audio.mjs';
-import {containsProfanity} from './moderation.mjs?v=2';
+import {containsProfanity} from './moderation.mjs?v=3';
+import {setTelegramGameplay} from './telegram.mjs?v=3';
 
 const $=id=>document.getElementById(id);
 const canvas=$('arena');
@@ -18,7 +19,7 @@ syncPlayers(demo,[{id:'demo',name:'Искра'}]);
 const nameField=$('nickname');
 const roomField=$('room-code');
 const givenCode=new URLSearchParams(location.search).get('room');
-roomField.value=/^[A-F0-9]{16}$/i.test(givenCode??'')?givenCode.toUpperCase():'';
+roomField.value=parseRoomId(givenCode);
 try {nameField.value=localStorage.getItem('tanki-name')??'';} catch {}
 
 let state=demo;
@@ -37,6 +38,7 @@ let menuOpen=false;
 let muted=true;
 let touch={x:0,y:0};
 let stickPointer=null;
+let stickBounds;
 let firePointer=null;
 let lastChat=0;
 let sendingChat=false;
@@ -44,14 +46,21 @@ let unread=0;
 let resultPlayed=0;
 let lastFrame=performance.now();
 let lastNetwork=0;
+let lastSentInput;
 let lastHud=0;
+let lastPaint=0;
+let paintSoon=true;
 let simBudget=0;
 let musicPlaying=false;
 let renderedRoster='';
 
 const hasControl=()=>phase==='battle'&&host===id;
 const uiBlocked=()=>phase!=='battle'||menuOpen||$('chat').open||!synced||state.phase!=='playing'||state.paused;
-const setVisible=(name,visible)=>{$(name).hidden=!visible;};
+const setVisible=(name,visible)=>{
+  const element=$(name);
+  const hidden=!visible;
+  if(element.hidden!==hidden) element.hidden=hidden;
+};
 function connection(label) {
   const node=$('connection');
   node.replaceChildren(document.createElement('i'),document.createTextNode(label));
@@ -61,6 +70,24 @@ function connection(label) {
 function showError(message) {
   $('lobby-error').textContent=message;
   setVisible('lobby-error',!!message);
+}
+
+function updateJoinButton() {
+  $('join').disabled=phase!=='lobby'||!roomField.value.trim();
+}
+
+function showJoin(show) {
+  if(phase!=='lobby') return;
+  setVisible('create-panel',!show);
+  setVisible('join-panel',show);
+  updateJoinButton();
+  showError('');
+  paintSoon=true;
+}
+
+function applyGameInputMode(active) {
+  document.documentElement.classList.toggle('game-input',active);
+  setTelegramGameplay(active);
 }
 
 function nickname() {
@@ -145,15 +172,15 @@ async function enter(kind) {
   showError('');
   const practice=kind==='practice';
   const creating=kind==='create';
-  const code=creating?newRoomCode():roomField.value.trim().toUpperCase();
-  if(!practice&&!/^[A-F0-9]{16}$/.test(code)) {
-    showError('Введи код комнаты из 16 символов.');
+  const code=practice?'':creating?newRoomCode():parseRoomId(roomField.value);
+  if(!practice&&!code) {
+    showError('Введи ID комнаты из 16 символов или ссылку приглашения.');
     return;
   }
   const settings=battleSettings({difficulty:$('difficulty').value,enemies:$('enemies').value});
   const player={id,name:nickname(),mode:practice?'coop':$('mode').value,settings,joined:Date.now(),creator:creating};
   phase='joining';
-  for(const button of ['create','join','practice']) $(button).disabled=true;
+  for(const button of ['create','join','practice','show-join','back-lobby']) $(button).disabled=true;
   try {
     if(practice) {
       roster=[player];host=id;synced=true;
@@ -166,6 +193,8 @@ async function enter(kind) {
         roster:updatePresence,receive,status:connected=>{
           connection(connected?'SUPABASE · В СЕТИ':'ВОССТАНАВЛИВАЕМ СВЯЗЬ');
           online=connected;
+          lastSentInput=undefined;
+          if(!connected) outbox=[];
           updateChatAvailability();
         }
       });
@@ -174,7 +203,9 @@ async function enter(kind) {
       connection('SUPABASE · В СЕТИ');
     }
     phase='battle';
+    paintSoon=true;
     document.activeElement?.blur();
+    if(matchMedia('(pointer: fine)').matches) canvas.focus({preventScroll:true});
     playMusic(practice);
     displayed=state;
     $('share-code').value=room;
@@ -193,7 +224,8 @@ async function enter(kind) {
     showError(error.message);
     updateRoster();
   } finally {
-    for(const button of ['create','join','practice']) $(button).disabled=false;
+    for(const button of ['create','practice','show-join','back-lobby']) $(button).disabled=false;
+    updateJoinButton();
   }
 }
 
@@ -201,6 +233,7 @@ function clearInput() {
   keys.clear();
   touch={x:0,y:0};
   stickPointer=firePointer=null;
+  stickBounds=undefined;
   $('knob').style.transform='';
   $('fire').classList.remove('firing');
 }
@@ -209,6 +242,8 @@ function leaveBattle() {
   void transport?.close();
   transport=undefined;
   phase='lobby';room='';online=false;host='';synced=false;
+  applyGameInputMode(false);
+  lastSentInput=undefined;paintSoon=true;
   menuOpen=false;resultPlayed=0;
   roster=[];effects=[];outbox=[];peerInputs={};unread=0;lastChat=0;sendingChat=false;
   state=displayed=demo;
@@ -217,6 +252,7 @@ function leaveBattle() {
   $('chat').close();
   $('chat-input').value='';
   $('menu').disabled=true;
+  updateJoinButton();
   updateChatAvailability();
   const empty=document.createElement('p');
   empty.className='muted';empty.textContent='Сообщения появятся здесь.';
@@ -353,7 +389,9 @@ function updateHud() {
     setVisible('replay',hasControl());
     if(resultPlayed!==state.round){resultPlayed=state.round;effect(won?'win':'lose');}
   }
-  setVisible('controls',ready&&state.phase==='playing'&&!menuOpen&&!state.paused&&!waiting);
+  const controlsActive=ready&&state.phase==='playing'&&!menuOpen&&!state.paused&&!waiting&&!$('chat').open;
+  setVisible('controls',controlsActive);
+  applyGameInputMode(controlsActive);
   const boost=mine?[
     mine.speed>state.time?'Ход ×1,5':null,mine.rapid>state.time?'Огонь ×3':null,
     mine.hp<=0?'Возврат через '+Math.max(1,Math.ceil(mine.respawn-state.time))+' с':null
@@ -374,9 +412,10 @@ function input() {
 function frame(now) {
   const dt=Math.min(.05,(now-lastFrame)/1000);
   lastFrame=now;
+  const action=phase==='battle'&&synced&&state.phase==='playing'&&!state.paused;
   if(phase==='battle') {
     const ownInput=input();
-    if(hasControl()&&(!room||online)) {
+    if(action&&hasControl()&&(!room||online)) {
       peerInputs[id]={...ownInput,seen:now};
       const currentInputs=Object.fromEntries(Object.entries(peerInputs).filter(([,value])=>now-value.seen<450));
       simBudget+=dt;
@@ -385,84 +424,156 @@ function frame(now) {
         simBudget-=1/60;
       }
     }
-    if(transport&&online&&now-lastNetwork>=95) {
-      lastNetwork=now;
+    if(transport&&online) {
+      const since=now-lastNetwork;
       if(hasControl()) {
-        transport.send('state',{id,state});
-        if(outbox.length) transport.send('effects',{id,events:outbox.splice(0)});
-      } else transport.send('input',{id,...ownInput});
+        if(since>=(action?95:510)) {
+          lastNetwork=now;
+          void transport.send('state',{id,state});
+          if(outbox.length) void transport.send('effects',{id,events:outbox.splice(0)});
+        }
+      } else {
+        const changed=!lastSentInput||ownInput.x!==lastSentInput.x||ownInput.y!==lastSentInput.y||ownInput.fire!==lastSentInput.fire;
+        const pressing=ownInput.x!==0||ownInput.y!==0||ownInput.fire;
+        if((changed&&since>=65)||(pressing&&since>=235)){
+          lastNetwork=now;
+          lastSentInput=ownInput;
+          void transport.send('input',{id,...ownInput});
+        }
+      }
     }
-    if(!hasControl()&&synced) {
+    if(!hasControl()&&action) {
       const tanks={};
       for(const tank of Object.values(state.tanks)){
         const previous=displayed.tanks[tank.id];
         const blend=previous&&Math.hypot(previous.x-tank.x,previous.y-tank.y)<65?Math.min(1,dt*16):1;
-        tanks[tank.id]={...tank,x:tank.x+(previous?previous.x-tank.x:0)*(1-blend),y:tank.y+(previous?previous.y-tank.y:0)*(1-blend)};
+        const angleDelta=previous?tank.a-previous.a:0;
+        tanks[tank.id]={...tank,x:tank.x+(previous?previous.x-tank.x:0)*(1-blend),y:tank.y+(previous?previous.y-tank.y:0)*(1-blend),
+          a:tank.a-Math.atan2(Math.sin(angleDelta),Math.cos(angleDelta))*(1-blend)};
       }
       displayed={...state,tanks};
     } else displayed=state;
   }
   if(now-lastHud>=150) {updateHud();lastHud=now;}
-  effects=effects.filter(event=>now-event.born<(event.destroyed?800:event.type==='shot'?155:330));
-  render(displayed,id,effects,dt,phase!=='battle');
+  if(paintSoon||action||effects.length||now-lastPaint>230) {
+    effects=effects.filter(event=>now-event.born<(event.destroyed?800:event.type==='shot'?155:330));
+    render(displayed,id,effects,Math.min(.5,(now-lastPaint)/1000),phase!=='battle');
+    lastPaint=now;
+    paintSoon=false;
+  }
   requestAnimationFrame(frame);
 }
 
-function moveStick(event) {
-  const bounds=$('stick').getBoundingClientRect();
-  const radius=bounds.width*.34;
-  const x=(event.clientX-bounds.left-bounds.width/2)/radius;
-  const y=(event.clientY-bounds.top-bounds.height/2)/radius;
+function moveStick(clientX,clientY) {
+  const radius=stickBounds.width*.34;
+  const x=(clientX-stickBounds.left-stickBounds.width/2)/radius;
+  const y=(clientY-stickBounds.top-stickBounds.height/2)/radius;
   const length=Math.max(1,Math.hypot(x,y));
   touch={x:x/length,y:y/length};
   $('knob').style.transform='translate('+touch.x*radius+'px,'+touch.y*radius+'px)';
 }
 
-$('stick').addEventListener('pointerdown',event=>{
-  if(stickPointer!==null) return;
-  event.preventDefault();
-  stickPointer=event.pointerId;
-  $('stick').setPointerCapture(event.pointerId);
-  moveStick(event);
-});
-$('stick').addEventListener('pointermove',event=>{if(event.pointerId===stickPointer)moveStick(event);});
-$('fire').addEventListener('pointerdown',event=>{
-  if(firePointer!==null) return;
-  event.preventDefault();
-  firePointer=event.pointerId;
-  $('fire').setPointerCapture(event.pointerId);
-  $('fire').classList.add('firing');
-});
-for(const name of ['pointerup','pointercancel','lostpointercapture']){
-  $('stick').addEventListener(name,event=>{
-    if(event.pointerId!==stickPointer) return;
-    stickPointer=null;touch={x:0,y:0};$('knob').style.transform='';
-  });
-  $('fire').addEventListener(name,event=>{
-    if(event.pointerId!==firePointer) return;
-    firePointer=null;$('fire').classList.remove('firing');
-  });
+function bindControl(element,{start,move,stop}) {
+  if(window.PointerEvent) {
+    element.addEventListener('pointerdown',event=>{
+      if(event.button!==0||!start(event.pointerId,event)) return;
+      event.preventDefault();
+      element.setPointerCapture?.(event.pointerId);
+    });
+    if(move) element.addEventListener('pointermove',event=>move(event.pointerId,event));
+    for(const type of ['pointerup','pointercancel','lostpointercapture']) {
+      element.addEventListener(type,event=>stop(event.pointerId));
+    }
+  } else {
+    for(const [type,action] of [['touchstart',start],['touchmove',move],['touchend',stop],['touchcancel',stop]]) {
+      if(!action) continue;
+      element.addEventListener(type,event=>{
+        if(event.cancelable) event.preventDefault();
+        for(const finger of event.changedTouches) action(finger.identifier,finger);
+      },{passive:false});
+    }
+  }
 }
+
+bindControl($('stick'),{
+  start(pointer,event){
+    if(stickPointer!==null||uiBlocked()) return false;
+    stickPointer=pointer;
+    stickBounds=$('stick').getBoundingClientRect();
+    moveStick(event.clientX,event.clientY);
+    return true;
+  },
+  move(pointer,event){if(pointer===stickPointer) moveStick(event.clientX,event.clientY);},
+  stop(pointer){
+    if(pointer!==stickPointer) return;
+    stickPointer=null;stickBounds=undefined;touch={x:0,y:0};$('knob').style.transform='';
+  }
+});
+bindControl($('fire'),{
+  start(pointer){
+    if(firePointer!==null||uiBlocked()) return false;
+    firePointer=pointer;$('fire').classList.add('firing');
+    return true;
+  },
+  stop(pointer){
+    if(pointer!==firePointer) return;
+    firePointer=null;$('fire').classList.remove('firing');
+  }
+});
+
+for(const name of ['touchstart','touchmove']) {
+  canvas.parentElement.addEventListener(name,event=>{
+    if(!event.cancelable||uiBlocked()) return;
+    if(stickPointer!==null||firePointer!==null||event.target===canvas||event.target.closest?.('#controls')) event.preventDefault();
+  },{passive:false});
+}
+canvas.parentElement.addEventListener('contextmenu',event=>{
+  if(!uiBlocked()) event.preventDefault();
+});
+
 window.addEventListener('keydown',event=>{
-  if(!(event.target instanceof Element)||event.target.closest('input,select,textarea,button,summary')||phase!=='battle') return;
+  if(!(event.target instanceof Element)||phase!=='battle') return;
   if($('chat').open) return;
-  if(event.code==='Enter'&&room&&!event.repeat){event.preventDefault();openChat();return;}
-  if(event.code==='Escape'&&!event.repeat){toggleMenu(!menuOpen);return;}
+  if(event.code==='Escape'&&!event.repeat){event.preventDefault();toggleMenu(!menuOpen);return;}
+  if(event.target.closest('input,select,textarea')) return;
+  const hasButton=event.target.closest('button,summary,a');
+  if(event.code==='Enter'&&room&&!event.repeat&&!hasButton){event.preventDefault();openChat();return;}
+  if(uiBlocked()||(event.code==='Space'&&hasButton)) return;
   if(['KeyW','KeyA','KeyS','KeyD','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Space'].includes(event.code)) {
     event.preventDefault();keys.add(event.code);
   }
 });
 window.addEventListener('keyup',event=>keys.delete(event.code));
-window.addEventListener('blur',clearInput);
-window.addEventListener('pagehide',()=>{void transport?.close();});
-document.addEventListener('visibilitychange',()=>{if(document.hidden) clearInput();});
+function releaseInput() {
+  clearInput();
+  lastSentInput=undefined;
+  void transport?.send('input',{id,...neutral});
+}
+window.addEventListener('blur',releaseInput);
+window.addEventListener('pagehide',event=>{
+  releaseInput();
+  applyGameInputMode(false);
+  if(!event.persisted) void transport?.close();
+});
+document.addEventListener('visibilitychange',()=>{
+  if(document.hidden){releaseInput();applyGameInputMode(false);}
+  else {paintSoon=true;updateHud();}
+});
 $('chat-input').addEventListener('focus',clearInput);
 $('chat-input').addEventListener('input',()=>{if(online)chatStatus('');});
 $('open-chat').addEventListener('click',openChat);
 $('pause-chat').addEventListener('click',openChat);
 $('close-chat').addEventListener('click',()=>$('chat').close());
 $('chat').addEventListener('close',clearInput);
-$('lobby-form').addEventListener('submit',event=>{event.preventDefault();void enter('join');});
+$('lobby-form').addEventListener('submit',event=>{
+  event.preventDefault();
+  if(!$('join-panel').hidden) void enter('join');
+  else $('show-join').focus();
+});
+$('show-join').addEventListener('click',()=>{showJoin(true);roomField.focus();});
+$('back-lobby').addEventListener('click',()=>{showJoin(false);$('show-join').focus();});
+roomField.addEventListener('input',()=>{showError('');updateJoinButton();});
+$('share-code').addEventListener('focus',event=>event.currentTarget.select());
 $('create').addEventListener('click',()=>void enter('create'));
 $('practice').addEventListener('click',()=>void enter('practice'));
 $('menu').addEventListener('click',()=>toggleMenu(true));
@@ -479,7 +590,7 @@ $('sound').addEventListener('click',()=>{
 $('copy').addEventListener('click',async ()=>{
   const status=$('copy-status');
   try {
-    const link=new URL(location.href);
+    const link=new URL('./',location.href);
     link.searchParams.set('room',room);
     await navigator.clipboard.writeText(link.href);
     status.textContent='Ссылка скопирована.';
@@ -490,4 +601,6 @@ $('copy').addEventListener('click',async ()=>{
   setVisible('copy-status',true);
 });
 $('chat-form').addEventListener('submit',submitChat);
+showJoin(givenCode!==null);
+if(givenCode!==null&&!roomField.value) showError('В ссылке нет действительного ID комнаты.');
 requestAnimationFrame(frame);

@@ -1,6 +1,7 @@
 export const WIDTH = 960;
 export const HEIGHT = 660;
 export const RADIUS = 18;
+export const DROP_INTERVAL = 30;
 export const walls = [
   [112,112,192,42], [390,80,54,112], [639,96,189,49],
   [79,245,65,161], [241,250,130,64], [428,232,105,194],
@@ -41,7 +42,7 @@ function resetTank(tank,index,time) {
 }
 
 export function newBattle(mode,round=1,settings) {
-  return {mode,round,settings:battleSettings(settings),time:0,nextDrop:60,drops:[],tanks:{},shots:[],blue:0,red:0,paused:false,phase:'waiting',winner:null};
+  return {mode,round,settings:battleSettings(settings),time:0,nextDrop:DROP_INTERVAL,drops:[],tanks:{},shots:[],blue:0,red:0,paused:false,phase:'waiting',winner:null};
 }
 
 export function syncPlayers(state,players) {
@@ -89,7 +90,7 @@ export function advance(state,inputs,delta,emit=()=>{}) {
   const t = state.time += delta;
   if(t>=state.nextDrop) {
     state.drops = drops.map(([x,y],index)=>({x,y,kind:index%2?'rapid':'speed'}));
-    state.nextDrop += 60;
+    state.nextDrop += DROP_INTERVAL;
   }
   const tanks = Object.values(state.tanks);
   const level=botLevels[state.settings?.difficulty]??botLevels.normal;

@@ -1,4 +1,4 @@
-import {WIDTH,HEIGHT,walls} from './arena.mjs?v=2';
+import {WIDTH,HEIGHT,walls} from './arena.mjs?v=3';
 
 const colors={ally:'#d0ed94',enemy:'#ff9973',self:'#a8f4e3'};
 const floor=document.createElement('canvas');
@@ -207,17 +207,29 @@ function drawCombatEffect(ctx,event,age) {
 }
 
 export function renderer(canvas) {
-  const ctx=canvas.getContext('2d');
+  const ctx=canvas.getContext('2d',{alpha:false});
   const positions=new Map();
   const tracks=[];
+  const pixelBudget=matchMedia('(pointer: coarse)').matches?1_100_000:1_900_000;
+  const markLimit=matchMedia('(pointer: coarse)').matches?120:210;
   let x=WIDTH/2,y=HEIGHT/2,round;
-  return (state,id,effects,delta,lobby) => {
-    const w=canvas.clientWidth,h=canvas.clientHeight;
+  let w=0,h=0,ratio=1,vignette;
+  function resize() {
+    w=canvas.clientWidth;h=canvas.clientHeight;
     if(!w||!h) return;
-    const ratio=Math.min(devicePixelRatio||1,2);
+    ratio=Math.min(devicePixelRatio||1,2,Math.sqrt(pixelBudget/(w*h)));
     if(canvas.width!==Math.round(w*ratio)||canvas.height!==Math.round(h*ratio)){
       canvas.width=Math.round(w*ratio);canvas.height=Math.round(h*ratio);
     }
+    ctx.setTransform(ratio,0,0,ratio,0,0);
+    vignette=ctx.createRadialGradient(w/2,h/2,Math.min(w,h)*.15,w/2,h/2,Math.hypot(w,h)*.55);
+    vignette.addColorStop(0,'#0000');vignette.addColorStop(1,'#10180d48');
+  }
+  if(window.ResizeObserver) new ResizeObserver(resize).observe(canvas);
+  window.addEventListener('resize',resize,{passive:true});
+  resize();
+  return (state,id,effects,delta,lobby) => {
+    if(!w||!h) return;
     ctx.setTransform(ratio,0,0,ratio,0,0);
     ctx.fillStyle='#202824';ctx.fillRect(0,0,w,h);
     const mine=state.tanks[id], now=performance.now();
@@ -226,10 +238,12 @@ export function renderer(canvas) {
     x+=((mine?.x??WIDTH/2)-x)*ease;y+=((mine?.y??HEIGHT/2)-y)*ease;
     const left=scale*WIDTH>w?Math.max(w-scale*WIDTH,Math.min(0,w/2-x*scale)):(w-scale*WIDTH)/2;
     const top=scale*HEIGHT>h?Math.max(h-scale*HEIGHT,Math.min(0,h/2-y*scale)):(h-scale*HEIGHT)/2;
+    const minX=-left/scale,maxX=(w-left)/scale,minY=-top/scale,maxY=(h-top)/scale;
+    const inView=(item,padding)=>item.x>=minX-padding&&item.x<=maxX+padding&&item.y>=minY-padding&&item.y<=maxY+padding;
     ctx.save();ctx.translate(left,top);ctx.scale(scale,scale);
     ctx.drawImage(floor,0,0);
     if(round!==state.round||lobby){positions.clear();tracks.length=0;round=state.round;}
-    const tanks=Object.values(state.tanks).filter(tank=>tank.hp>0);
+    const tanks=Object.values(state.tanks).filter(tank=>tank.hp>0&&inView(tank,55));
     for(const tank of tanks){
       const last=positions.get(tank.id);
       const distance=last?Math.hypot(last.x-tank.x,last.y-tank.y):0;
@@ -238,27 +252,29 @@ export function renderer(canvas) {
         if(distance&&distance<30) tracks.push({x:tank.x,y:tank.y,a:tank.h??tank.a,time:now});
       }
     }
-    while(tracks.length&&(tracks.length>210||now-tracks[0].time>4300))tracks.shift();
+    while(tracks.length&&(tracks.length>markLimit||now-tracks[0].time>4300))tracks.shift();
     for(const mark of tracks){
+      if(!inView(mark,14)) continue;
       ctx.save();ctx.translate(mark.x,mark.y);ctx.rotate(mark.a);
       ctx.globalAlpha=.35*(1-(now-mark.time)/4300);ctx.fillStyle='#181e19';
       ctx.fillRect(-3,-13,6,3);ctx.fillRect(-3,10,6,3);ctx.restore();
     }
-    for(const box of state.drops) drawBox(ctx,box);
+    for(const box of state.drops) if(inView(box,18)) drawBox(ctx,box);
+    const flashes=new Map();
+    for(const event of effects) if(event.type==='shot') flashes.set(event.owner,event);
     for(const tank of tanks) {
-      const recent=effects.findLast(event=>event.owner===tank.id&&event.type==='shot');
+      const recent=flashes.get(tank.id);
       const recoil=recent?Math.max(0,1-(now-recent.born)/125)*4:0;
       drawTank(ctx,tank,id===tank.id,state,recoil);
     }
     for(const shot of state.shots) {
+      if(!inView(shot,20)) continue;
       ctx.strokeStyle='#eea55685';ctx.lineWidth=4.5;ctx.beginPath();
       ctx.moveTo(shot.x-shot.vx*16,shot.y-shot.vy*16);ctx.lineTo(shot.x,shot.y);ctx.stroke();
       ellipse(ctx,shot.x,shot.y,3.6,3.6,'#fff2bd');
     }
-    for(const event of effects) drawCombatEffect(ctx,event,now-event.born);
+    for(const event of effects) if(inView(event,95)) drawCombatEffect(ctx,event,now-event.born);
     ctx.restore();
-    const vignette=ctx.createRadialGradient(w/2,h/2,Math.min(w,h)*.15,w/2,h/2,Math.hypot(w,h)*.55);
-    vignette.addColorStop(0,'#0000');vignette.addColorStop(1,'#10180d48');
     ctx.fillStyle=vignette;ctx.fillRect(0,0,w,h);
   };
 }
