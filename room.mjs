@@ -1,4 +1,6 @@
 import {supabaseUrl,supabasePublishableKey} from './config.mjs';
+import {battleSettings} from './arena.mjs?v=2';
+import {containsProfanity} from './moderation.mjs?v=2';
 
 export function newRoomCode() {
   return Array.from(crypto.getRandomValues(new Uint8Array(8)),n=>n.toString(16).padStart(2,'0')).join('').toUpperCase();
@@ -10,7 +12,7 @@ export async function connectRoom(code,player,creating,callbacks) {
     auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false}
   });
   const channel=api.channel('tanki-v1-'+code,{
-    config:{broadcast:{self:false},presence:{key:player.id}}
+    config:{broadcast:{self:false,ack:true},presence:{key:player.id}}
   });
   let ready=false;
   let closed=false;
@@ -26,14 +28,18 @@ export async function connectRoom(code,player,creating,callbacks) {
   };
   const transport={
     close,
-    send(event,payload){
-      if(ready&&!closed) void channel.send({type:'broadcast',event,payload});
+    async send(event,payload){
+      if(!ready||closed) return false;
+      try {return await channel.send({type:'broadcast',event,payload})==='ok';}
+      catch {return false;}
     }
   };
   const rosterFromPresence=()=>Object.entries(channel.presenceState()).flatMap(([id,entries])=>{
     const meta=entries[0];
     if(meta?.id!==id||!/^[a-f0-9-]{36}$/.test(id)||typeof meta.name!=='string'||!Number.isFinite(meta.joined)) return [];
-    return [{id,name:meta.name.slice(0,20)||'Танкист',joined:meta.joined,creator:meta.creator===true,mode:meta.mode==='versus'?'versus':'coop'}];
+    const name=meta.name.slice(0,20);
+    return [{id,name:name&&!containsProfanity(name)?name:'Танкист',joined:meta.joined,creator:meta.creator===true,
+      mode:meta.mode==='versus'?'versus':'coop',settings:battleSettings(meta.settings??{})}];
   }).sort((a,b)=>Number(b.creator)-Number(a.creator)||a.joined-b.joined||a.id.localeCompare(b.id));
   channel.on('presence',{event:'sync'},()=>{
     roster=rosterFromPresence();

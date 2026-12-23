@@ -1,7 +1,8 @@
-import {advance,goal,newBattle,syncPlayers} from './arena.mjs';
-import {renderer} from './view.mjs';
-import {connectRoom,newRoomCode} from './room.mjs';
+import {advance,battleSettings,botLevels,goal,newBattle,syncPlayers} from './arena.mjs?v=2';
+import {renderer} from './view.mjs?v=2';
+import {connectRoom,newRoomCode} from './room.mjs?v=2';
 import {effect,playMusic,setSound,unlockSound} from './audio.mjs';
+import {containsProfanity} from './moderation.mjs?v=2';
 
 const $=id=>document.getElementById(id);
 const canvas=$('arena');
@@ -38,6 +39,7 @@ let touch={x:0,y:0};
 let stickPointer=null;
 let firePointer=null;
 let lastChat=0;
+let sendingChat=false;
 let unread=0;
 let resultPlayed=0;
 let lastFrame=performance.now();
@@ -45,9 +47,10 @@ let lastNetwork=0;
 let lastHud=0;
 let simBudget=0;
 let musicPlaying=false;
+let renderedRoster='';
 
 const hasControl=()=>phase==='battle'&&host===id;
-const uiBlocked=()=>phase!=='battle'||menuOpen||!synced||state.phase!=='playing'||state.paused;
+const uiBlocked=()=>phase!=='battle'||menuOpen||$('chat').open||!synced||state.phase!=='playing'||state.paused;
 const setVisible=(name,visible)=>{$(name).hidden=!visible;};
 function connection(label) {
   const node=$('connection');
@@ -61,12 +64,20 @@ function showError(message) {
 }
 
 function nickname() {
-  const name=nameField.value.trim().slice(0,20)||'Танкист';
+  const entered=nameField.value.trim().slice(0,20);
+  const name=entered&&!containsProfanity(entered)?entered:'Танкист';
   try {localStorage.setItem('tanki-name',name);} catch {}
   return name;
 }
 
 function updateRoster() {
+  const settings=battleSettings(state.settings);
+  const showSettings=phase==='battle'&&synced&&state.mode==='coop';
+  const fingerprint=JSON.stringify([showSettings,settings,roster.map(player=>[
+    player.id,player.name,state.tanks[player.id]?.kills??0
+  ])]);
+  if(fingerprint===renderedRoster) return;
+  renderedRoster=fingerprint;
   $('count').textContent=roster.length;
   $('players').replaceChildren(...roster.map(player=>{
     const item=document.createElement('li');
@@ -84,6 +95,8 @@ function updateRoster() {
     empty.textContent='Комната ещё не открыта';
     $('players').append(empty);
   }
+  $('match-settings').textContent=botLevels[settings.difficulty].label+' · Врагов: '+settings.enemies;
+  setVisible('match-settings',showSettings);
 }
 
 function updatePresence(next) {
@@ -91,7 +104,7 @@ function updatePresence(next) {
   roster=next;
   host=next[0]?.id??'';
   if(host===id) {
-    if(!synced) state=newBattle(next[0].mode);
+    if(!synced) state=newBattle(next[0].mode,1,next[0].settings);
     synced=true;
     syncPlayers(state,roster);
     if(formerHost!==host) {
@@ -104,7 +117,7 @@ function updatePresence(next) {
 }
 
 function eventEffect(event) {
-  if(event.type==='hit') effects.push({...event,born:performance.now()});
+  effects.push({...event,born:performance.now()});
   const mine=state.tanks[id];
   if(mine&&Math.hypot(mine.x-event.x,mine.y-event.y)<(event.type==='hit'?330:265)) effect(event.type);
 }
@@ -137,13 +150,14 @@ async function enter(kind) {
     showError('Введи код комнаты из 16 символов.');
     return;
   }
-  const player={id,name:nickname(),mode:practice?'coop':$('mode').value,joined:Date.now(),creator:creating};
+  const settings=battleSettings({difficulty:$('difficulty').value,enemies:$('enemies').value});
+  const player={id,name:nickname(),mode:practice?'coop':$('mode').value,settings,joined:Date.now(),creator:creating};
   phase='joining';
   for(const button of ['create','join','practice']) $(button).disabled=true;
   try {
     if(practice) {
       roster=[player];host=id;synced=true;
-      state=newBattle('coop');
+      state=newBattle('coop',1,settings);
       syncPlayers(state,roster);
       connection('ТРЕНИРОВКА');
     } else {
@@ -152,6 +166,7 @@ async function enter(kind) {
         roster:updatePresence,receive,status:connected=>{
           connection(connected?'SUPABASE · В СЕТИ':'ВОССТАНАВЛИВАЕМ СВЯЗЬ');
           online=connected;
+          updateChatAvailability();
         }
       });
       room=code;
@@ -163,11 +178,12 @@ async function enter(kind) {
     playMusic(practice);
     displayed=state;
     $('share-code').value=room;
-    $('chat-input').disabled=$('send').disabled=!room;
     $('menu').disabled=false;
     setVisible('invite',!!room);
+    setVisible('open-chat',!!room);
+    setVisible('pause-chat',!!room);
     setVisible('lobby',false);
-    if(matchMedia('(max-width: 520px)').matches) $('messages').closest('details').open=false;
+    updateChatAvailability();
     updateRoster();
     updateHud();
   } catch(error) {
@@ -194,12 +210,14 @@ function leaveBattle() {
   transport=undefined;
   phase='lobby';room='';online=false;host='';synced=false;
   menuOpen=false;resultPlayed=0;
-  roster=[];effects=[];outbox=[];peerInputs={};unread=0;
+  roster=[];effects=[];outbox=[];peerInputs={};unread=0;lastChat=0;sendingChat=false;
   state=displayed=demo;
   clearInput();
   connection('ТРЕНИРОВОЧНАЯ АРЕНА');
+  $('chat').close();
   $('chat-input').value='';
-  $('chat-input').disabled=$('send').disabled=$('menu').disabled=true;
+  $('menu').disabled=true;
+  updateChatAvailability();
   const empty=document.createElement('p');
   empty.className='muted';empty.textContent='Сообщения появятся здесь.';
   $('messages').replaceChildren(empty);
@@ -208,6 +226,8 @@ function leaveBattle() {
   setVisible('invite',false);
   setVisible('copy-status',false);
   setVisible('unread',false);
+  setVisible('open-chat',false);
+  setVisible('pause-chat',false);
   setVisible('lobby',true);
 }
 
@@ -225,7 +245,7 @@ function toggleMenu(open) {
 
 function replay() {
   if(!hasControl()||state.phase!=='finished') return;
-  state=newBattle(state.mode,state.round+1);
+  state=newBattle(state.mode,state.round+1,state.settings);
   displayed=state;
   effects=[];outbox=[];peerInputs={};
   clearInput();
@@ -235,7 +255,7 @@ function replay() {
 
 function pushMessage(sender,text) {
   const player=roster.find(member=>member.id===sender);
-  if(!player||!text.trim()) return;
+  if(!player||!text.trim()||containsProfanity(text)) return;
   const log=$('messages');
   log.querySelector('.muted')?.remove();
   const line=document.createElement('p');
@@ -245,9 +265,65 @@ function pushMessage(sender,text) {
   log.append(line);
   while(log.children.length>70) log.firstElementChild.remove();
   log.scrollTop=log.scrollHeight;
-  if(!$('messages').closest('details').open&&sender!==id){
+  if(!$('chat').open&&sender!==id){
     $('unread').textContent=String(++unread);setVisible('unread',true);
   }
+}
+
+function chatStatus(message) {
+  $('chat-status').textContent=message;
+  setVisible('chat-status',!!message);
+}
+
+function updateChatAvailability() {
+  $('send').disabled=!room||!online||sendingChat;
+  if($('chat').open) chatStatus(online?'':'Связь с комнатой потеряна. Подождите переподключения.');
+}
+
+function openChat() {
+  if(!room||$('chat').open) return;
+  clearInput();
+  void transport?.send('input',{id,...neutral});
+  $('chat').showModal();
+  unread=0;
+  setVisible('unread',false);
+  updateChatAvailability();
+  const log=$('messages');
+  log.scrollTop=log.scrollHeight;
+}
+
+async function submitChat(event) {
+  event.preventDefault();
+  const channel=transport;
+  const field=$('chat-input');
+  const draft=field.value;
+  const message=draft.trim().slice(0,160);
+  if(!message||sendingChat) return;
+  if(!room||!online||!channel) {
+    chatStatus('Нет соединения с комнатой. Сообщение сохранено в поле.');
+    return;
+  }
+  if(containsProfanity(message)) {
+    chatStatus('Уберите нецензурные слова и попробуйте ещё раз.');
+    return;
+  }
+  if(Date.now()-lastChat<600) {
+    chatStatus('Подождите немного перед отправкой следующего сообщения.');
+    return;
+  }
+  sendingChat=true;
+  lastChat=Date.now();
+  updateChatAvailability();
+  const sent=await channel.send('message',{id,text:message});
+  if(channel!==transport) return;
+  sendingChat=false;
+  updateChatAvailability();
+  if(!sent) {
+    chatStatus('Сообщение не отправилось. Попробуйте ещё раз.');
+    return;
+  }
+  if(field.value===draft) field.value='';
+  pushMessage(id,message);
 }
 
 function updateHud() {
@@ -259,6 +335,7 @@ function updateHud() {
   const score=state.mode==='versus'
     ? [mine?.kills??0,goal(state.mode)] : [state.blue,state.red];
   $('score').textContent=score.map(n=>String(n).padStart(2,'0')).join(' : ');
+  updateRoster();
   const waiting=battle&&(!ready||state.phase==='waiting'||(room&&!online));
   $('waiting').textContent=room&&!online?'Связь с комнатой потеряна':!ready?'Синхронизация боя':'Ожидание второго игрока';
   setVisible('waiting',waiting);
@@ -326,7 +403,7 @@ function frame(now) {
     } else displayed=state;
   }
   if(now-lastHud>=150) {updateHud();lastHud=now;}
-  effects=effects.filter(event=>now-event.born<260);
+  effects=effects.filter(event=>now-event.born<(event.destroyed?800:event.type==='shot'?155:330));
   render(displayed,id,effects,dt,phase!=='battle');
   requestAnimationFrame(frame);
 }
@@ -368,6 +445,8 @@ for(const name of ['pointerup','pointercancel','lostpointercapture']){
 }
 window.addEventListener('keydown',event=>{
   if(!(event.target instanceof Element)||event.target.closest('input,select,textarea,button,summary')||phase!=='battle') return;
+  if($('chat').open) return;
+  if(event.code==='Enter'&&room&&!event.repeat){event.preventDefault();openChat();return;}
   if(event.code==='Escape'&&!event.repeat){toggleMenu(!menuOpen);return;}
   if(['KeyW','KeyA','KeyS','KeyD','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Space'].includes(event.code)) {
     event.preventDefault();keys.add(event.code);
@@ -378,6 +457,11 @@ window.addEventListener('blur',clearInput);
 window.addEventListener('pagehide',()=>{void transport?.close();});
 document.addEventListener('visibilitychange',()=>{if(document.hidden) clearInput();});
 $('chat-input').addEventListener('focus',clearInput);
+$('chat-input').addEventListener('input',()=>{if(online)chatStatus('');});
+$('open-chat').addEventListener('click',openChat);
+$('pause-chat').addEventListener('click',openChat);
+$('close-chat').addEventListener('click',()=>$('chat').close());
+$('chat').addEventListener('close',clearInput);
 $('lobby-form').addEventListener('submit',event=>{event.preventDefault();void enter('join');});
 $('create').addEventListener('click',()=>void enter('create'));
 $('practice').addEventListener('click',()=>void enter('practice'));
@@ -405,16 +489,5 @@ $('copy').addEventListener('click',async ()=>{
   }
   setVisible('copy-status',true);
 });
-$('messages').closest('details').addEventListener('toggle',event=>{
-  if(event.currentTarget.open){unread=0;setVisible('unread',false);}
-});
-$('chat-form').addEventListener('submit',event=>{
-  event.preventDefault();
-  const text=$('chat-input').value.trim().slice(0,160);
-  if(!transport||!online||!text||Date.now()-lastChat<600) return;
-  lastChat=Date.now();
-  $('chat-input').value='';
-  pushMessage(id,text);
-  transport.send('message',{id,text});
-});
+$('chat-form').addEventListener('submit',submitChat);
 requestAnimationFrame(frame);

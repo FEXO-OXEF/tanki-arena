@@ -10,11 +10,17 @@ header{display:flex;align-items:center;justify-content:space-between;gap:12px;mi
 i{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--lime);box-shadow:0 0 11px #c8f46888;margin-right:5px}
 .layout{display:grid;grid-template-columns:minmax(0,1fr) 284px;gap:16px}
 .field,.panel{background:var(--panel);border:1px solid var(--line);border-radius:16px;overflow:hidden}
-.hud{display:grid;grid-template-columns:1fr 1fr 1fr;align-items:center;padding:9px 14px;min-height:65px}
+.invite-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:9px 14px;border-bottom:1px solid var(--line);background:#222d24}
+.invite-bar label{margin:0;white-space:nowrap}
+#share-code{width:19ch;max-width:100%;font:750 13px ui-monospace,monospace;letter-spacing:.07em;color:var(--lime)}
+.invite-bar button{min-height:34px}
+#copy-status{font-size:12px;color:var(--lime);margin:0}
+.hud{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:8px;padding:9px 14px;min-height:65px}
 .hud b{display:block;font:800 21px/1.1 ui-monospace,monospace;font-variant-numeric:tabular-nums;margin-top:3px}
 .hud small{color:var(--muted)}
 .clock{text-align:center}.clock b{color:var(--lime)}
-#menu{justify-self:end}
+.hud-actions{justify-self:end;display:flex;gap:5px}
+#unread{margin-left:3px;color:var(--lime);font:800 11px ui-monospace,monospace}
 .viewport{position:relative;height:min(67vh,680px);height:min(67svh,680px);min-height:452px;isolation:isolate;background:#252e25}
 canvas{display:block;width:100%;height:100%;touch-action:none}
 footer{display:flex;gap:16px;align-items:center;padding:12px 14px;color:var(--muted)}
@@ -26,17 +32,24 @@ h2{margin:0;font-size:16px}.panel-head span{font:800 13px ui-monospace,monospace
 #players li{padding:9px 0;display:flex;justify-content:space-between;gap:8px;font-size:13px;overflow-wrap:anywhere}
 #players li+li{border-top:1px solid #27342b}
 .muted{color:var(--muted)}
-#invite{padding:0 15px 14px}#copy-status{font-size:12px;color:var(--lime);margin:7px 0 0}
-.chat{display:block}.chat summary{cursor:pointer;list-style:none}.chat summary::-webkit-details-marker{display:none}.chat summary::after{content:"＋";color:var(--muted);margin-left:auto}.chat[open] summary::after{content:"−"}
-#messages{height:185px;overflow:auto;padding:8px 14px;overflow-wrap:anywhere}
+.match-settings{padding:10px 15px;margin:0;font-size:13px;border-top:1px solid var(--line)}
+.chat{position:fixed;inset:max(12px,env(safe-area-inset-top)) 0 auto;margin:0 auto;width:min(460px,calc(100% - 24px));max-height:calc(100dvh - 24px);overflow:auto;color:var(--ink);box-shadow:0 18px 55px #0009}
+.chat::backdrop{background:#0b130db5}
+#messages{height:clamp(72px,36svh,260px);overflow:auto;padding:8px 14px;overflow-wrap:anywhere}
 #messages p{margin:4px 0 9px;font-size:13px}#messages b{color:var(--lime);font-weight:750}
 #chat-form{padding:10px 12px;border-top:1px solid var(--line)}
-.overlay{position:absolute;inset:0;display:grid;place-items:center;overflow:auto;padding:12px;background:#0d140ed4;z-index:3}
+#send{width:auto;flex:none}
+#chat-status{font-size:13px;color:#ffbaa9;margin:0;padding:0 12px 8px}
+.overlay{position:absolute;inset:0;display:grid;align-items:safe center;justify-items:center;overflow:auto;padding:12px;background:#0d140ed4;z-index:3}
 #lobby.overlay{background:linear-gradient(90deg,#0c150bee,#132018a3 52%,#0d140e54)}
 .card{width:min(100%,372px);padding:clamp(16px,3vw,26px);border:1px solid #4a5a43;border-radius:17px;background:#151e17f5;box-shadow:0 18px 60px #080c08a0}
 .eyebrow{margin:0;color:var(--lime)}.card h1{font-size:clamp(52px,7vw,86px);font-weight:1000;letter-spacing:-.08em;line-height:.96;margin:6px 0 15px}.card h1 span{color:var(--lime)}
 .dialog h2{font-size:40px;margin:6px 0}.dialog p:not(.eyebrow){color:var(--muted);margin:6px 0 16px}.dialog button{display:block;width:100%;margin-top:8px}
 label{display:block;margin:7px 0 4px;color:var(--muted);font-size:12px;font-weight:680}
+.bot-settings{margin:8px 0 0;padding:3px 8px 8px;border:1px solid var(--line);border-radius:8px;min-width:0}
+.bot-settings legend{padding:0 4px;color:var(--muted);font-size:11px}
+.bot-options{display:grid;grid-template-columns:3fr 1fr;gap:7px}
+.bot-options label{margin-top:0}
 button,input,select{font:inherit;border:1px solid var(--line);border-radius:8px;min-width:0}
 input,select{width:100%;padding:8px 10px;background:#101813;color:var(--ink);font-size:16px}
 input::placeholder{color:#8e9c90}
@@ -59,5 +72,5 @@ button:disabled{opacity:.52;cursor:default}
 #fire span{font:700 29px/1 system-ui}#fire.firing{background:#b3482e}
 [hidden]{display:none!important}
 @media(max-width:820px){.layout{grid-template-columns:1fr}.sidebar{display:grid;grid-template-columns:1fr 1fr}.viewport{height:65svh}.desktop{display:none}}
-@media(max-width:520px){header{min-height:51px}.brand{font-size:18px}.brand span{width:28px;height:28px}#connection{font-size:0}#connection i{margin:0}.hud{min-height:51px;padding:5px 8px}.hud b{font-size:17px}.hud small{font-size:8px}.viewport{height:62svh;min-height:355px}footer{font-size:8px;padding:8px}.sidebar{grid-template-columns:1fr}#controls{padding:10px}#stick{width:83px;height:83px}#fire{width:72px;height:72px}.bottom{bottom:8px;max-width:48%}}
+@media(max-width:520px){header{min-height:51px}.brand{font-size:18px}.brand span{width:28px;height:28px}#connection{font-size:0}#connection i{margin:0}.hud{min-height:51px;padding:5px 8px}.hud b{font-size:17px}.hud small{font-size:8px}.hud-actions button{padding:7px 8px}.viewport{height:60svh;min-height:355px}.viewport:has(#lobby:not([hidden])){min-height:448px}.invite-bar{padding:5px 8px;gap:5px}.invite-bar label{font-size:10px}.invite-bar button{font-size:11px;padding:5px 6px}#share-code{font-size:11px;padding:6px;letter-spacing:.02em}footer{font-size:8px;padding:8px}.sidebar{grid-template-columns:1fr}#controls{padding:10px}#stick{width:83px;height:83px}#fire{width:72px;height:72px}.bottom{bottom:8px;max-width:48%}}
 @media(max-height:520px) and (orientation:landscape){header{min-height:43px}.hud{min-height:45px;padding:4px 10px}.layout{grid-template-columns:minmax(0,1fr) 205px}.sidebar{display:flex}.viewport{height:calc(100dvh - 118px);min-height:210px}.card{padding:10px 13px}.card h1{font-size:40px;margin:3px 0 5px}#messages{height:85px}}
