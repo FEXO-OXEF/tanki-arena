@@ -1,6 +1,6 @@
 import {advance,battleSettings,botLevels,goal,newBattle,syncPlayers} from './arena.mjs?v=3';
 import {renderer} from './view.mjs?v=3';
-import {connectRoom,newRoomCode,parseRoomId} from './room.mjs?v=3';
+import {connectRoom,newRoomCode,parseRoomId} from './room.mjs?v=4';
 import {effect,playMusic,setSound,unlockSound} from './audio.mjs';
 import {containsProfanity} from './moderation.mjs?v=3';
 import {setTelegramGameplay} from './telegram.mjs?v=3';
@@ -191,7 +191,7 @@ async function enter(kind) {
       connection('ПОДКЛЮЧЕНИЕ');
       transport=await connectRoom(code,player,creating,{
         roster:updatePresence,receive,status:connected=>{
-          connection(connected?'SUPABASE · В СЕТИ':'ВОССТАНАВЛИВАЕМ СВЯЗЬ');
+          connection(connected?'СЕРВЕР · В СЕТИ':'ВОССТАНАВЛИВАЕМ СВЯЗЬ');
           online=connected;
           lastSentInput=undefined;
           if(!connected) outbox=[];
@@ -200,7 +200,7 @@ async function enter(kind) {
       });
       room=code;
       online=true;
-      connection('SUPABASE · В СЕТИ');
+      connection('СЕРВЕР · В СЕТИ');
     }
     phase='battle';
     paintSoon=true;

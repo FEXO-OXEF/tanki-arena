@@ -1,0 +1,27 @@
+[Unit]
+Description=Tanki game rooms
+After=network.target
+
+[Service]
+DynamicUser=yes
+WorkingDirectory=/opt/tanki-realtime
+Environment=PYTHONPATH=/opt/tanki-realtime/lib
+ExecStart=/usr/bin/python3 -B /opt/tanki-realtime/game.py
+Restart=on-failure
+RestartSec=3
+MemoryMax=96M
+CPUQuota=35%
+TasksMax=8
+LimitNOFILE=256
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target

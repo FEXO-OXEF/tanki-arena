@@ -1,4 +1,3 @@
-import {supabaseUrl,supabasePublishableKey} from './config.mjs';
 import {battleSettings} from './arena.mjs?v=3';
 import {containsProfanity} from './moderation.mjs?v=3';
 
@@ -16,82 +15,69 @@ export function newRoomCode() {
   return Array.from(crypto.getRandomValues(new Uint8Array(8)),n=>n.toString(16).padStart(2,'0')).join('').toUpperCase();
 }
 
-export async function connectRoom(code,player,creating,callbacks) {
-  if(!code||parseRoomId(code)!==code) throw new Error('Введи ID комнаты из 16 символов или ссылку приглашения.');
-  if (!globalThis.supabase) throw new Error('Библиотека Supabase недоступна.');
-  const api=globalThis.supabase.createClient(supabaseUrl,supabasePublishableKey,{
-    auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false}
-  });
-  const channel=api.channel('tanki-v1-'+code,{
-    config:{broadcast:{self:false,ack:true},presence:{key:player.id}}
-  });
-  let ready=false;
-  let closed=false;
-  let retryTimer;
-  let emptyTimer;
-  let roster=[];
-  let rejectConnection;
-  const close=async()=>{
-    if(closed) return;
+export function connectRoom(code,player,creating,callbacks) {
+  const url=new URL('/ws',location.href);
+  url.protocol=location.protocol==='https:'?'wss:':'ws:';
+  let socket,timeout,retry;
+  let closed=false,joined=false,ready=false,seq=0;
+  const pending=new Map();
+  function close(){
     closed=true;
-    clearTimeout(retryTimer);
-    clearTimeout(emptyTimer);
-    try {await api.removeChannel(channel);}
-    finally {api.realtime.disconnect();}
-  };
+    clearTimeout(timeout);
+    clearTimeout(retry);
+    socket?.close();
+    for(const resolve of pending.values()) resolve(false);
+  }
   const transport={
     close,
     async send(event,payload){
-      if(!ready||closed) return false;
-      try {return await channel.send({type:'broadcast',event,payload})==='ok';}
+      if(!ready||closed||socket.readyState!==WebSocket.OPEN||socket.bufferedAmount>65536) return false;
+      const number=++seq;
+      try {socket.send(JSON.stringify({event,payload,seq:number}));}
       catch {return false;}
+      if(event!=='message') return true;
+      return new Promise(resolve=>{
+        const timer=setTimeout(()=>pending.get(number)?.(false),4000);
+        pending.set(number,ok=>{clearTimeout(timer);pending.delete(number);resolve(ok);});
+      });
     }
   };
-  const rosterFromPresence=()=>Object.entries(channel.presenceState()).flatMap(([id,entries])=>{
-    const meta=entries[0];
-    if(meta?.id!==id||!/^[a-f0-9-]{36}$/.test(id)||typeof meta.name!=='string'||!Number.isFinite(meta.joined)) return [];
-    const name=meta.name.slice(0,20);
-    return [{id,name:name&&!containsProfanity(name)?name:'Танкист',joined:meta.joined,creator:meta.creator===true,
-      mode:meta.mode==='versus'?'versus':'coop',settings:battleSettings(meta.settings??{})}];
-  }).sort((a,b)=>Number(b.creator)-Number(a.creator)||a.joined-b.joined||a.id.localeCompare(b.id));
-  channel.on('presence',{event:'sync'},()=>{
-    roster=rosterFromPresence();
-    if(ready) callbacks.roster(roster.slice(0,8));
-  });
-  for(const event of ['state','input','message','effects']) {
-    channel.on('broadcast',{event},({payload})=>{if(ready) callbacks.receive(event,payload);});
-  }
-  const start=new Promise((resolve,reject)=>{
-    rejectConnection=reject;
-    retryTimer=setTimeout(()=>reject(new Error('Supabase не ответил. Попробуй ещё раз.')),9000);
-    channel.on('presence',{event:'sync'},()=>{
-      if (ready||closed||!roster.some(member=>member.id===player.id)) return;
-      if(!creating&&!roster.some(member=>member.id!==player.id)) {
-        emptyTimer??=setTimeout(()=>reject(new Error('Комната по этому ID не найдена. Проверь ID и попроси друга оставить игру открытой.')),3200);
-        return;
-      }
-      if(!roster.slice(0,8).some(member=>member.id===player.id)) {
-        reject(new Error('Комната заполнена (8 игроков).'));
-        return;
-      }
-      ready=true;
-      clearTimeout(retryTimer);
-      clearTimeout(emptyTimer);
-      callbacks.roster(roster.slice(0,8));
-      resolve(transport);
-    });
-  });
-  channel.subscribe(async status=>{
-    if(closed) return;
-    if(status==='SUBSCRIBED') {
-      if(await channel.track(player)!=='ok'&&!ready) rejectConnection(new Error('Не удалось войти в комнату Supabase.'));
-      if(ready) callbacks.status(true);
-    } else if(ready) {
-      callbacks.status(false);
-    } else if(status==='CHANNEL_ERROR'||status==='TIMED_OUT'||status==='CLOSED') {
-      rejectConnection(new Error('Не удалось подключиться к Supabase.'));
+  return new Promise((resolve,reject)=>{
+    function connect(){
+      if(closed) return;
+      socket=new WebSocket(url);
+      timeout=setTimeout(()=>socket.close(),8000);
+      socket.onopen=()=>socket.send(JSON.stringify({code,player,create:creating&&!joined}));
+      socket.onmessage=({data})=>{
+        if(closed) return;
+        const packet=JSON.parse(data);
+        if(packet.event==='error'){
+          if(!joined){close();reject(new Error(packet.text));}
+          return;
+        }
+        if(packet.event==='roster'){
+          clearTimeout(timeout);
+          const players=packet.players.map(member=>({
+            ...member,name:member.name&&!containsProfanity(member.name)?member.name:'Танкист',
+            settings:battleSettings(member.settings)
+          }));
+          callbacks.roster(players);
+          ready=true;
+          if(!joined){joined=true;resolve(transport);}
+          else callbacks.status(true);
+        } else if(packet.event==='ack') pending.get(packet.seq)?.(packet.ok);
+        else callbacks.receive(packet.event,packet.payload);
+      };
+      socket.onclose=()=>{
+        clearTimeout(timeout);
+        ready=false;
+        for(const done of pending.values()) done(false);
+        if(closed) return;
+        if(!joined){reject(new Error('Не удалось подключиться к игровому серверу.'));return;}
+        callbacks.status(false);
+        retry=setTimeout(connect,2500);
+      };
     }
+    connect();
   });
-  try {return await start;}
-  catch(error) {await close();throw error;}
 }
